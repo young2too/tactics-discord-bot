@@ -133,6 +133,20 @@ test("a mafia member briefly delegates a publicly exposed investigator to its kn
   now += 13_000; room.result = null; runStrategicBot(room, { actor: member }); assert.equal(enemy.alive, false);
 });
 
+test("patrol can signal to the captain until contact and takes more risks after 90 seconds", () => {
+  const { room, actor } = setup();
+  actor.role = "순찰경찰";
+  actor.announced = "미공표";
+  actor.aiMemory = {};
+  room.random = () => .7;
+  room.now = () => room.startedAt;
+  assert.notEqual(desiredAnnouncement(room, actor), actor.role);
+  room.now = () => room.startedAt + 90000;
+  assert.equal(desiredAnnouncement(room, actor), actor.role);
+  actor.aiMemory.knowledge = { 2: { role: "경찰반장", confidence: 1 } };
+  assert.notEqual(desiredAnnouncement(room, actor), actor.role);
+});
+
 test("patrol hides by default while lovers split public and hidden roles", () => {
   const { room, actor } = setup(); actor.role = "순찰경찰"; actor.announced = "미공표"; actor.aiMemory = {};
   assert.notEqual(desiredAnnouncement(room, actor), "순찰경찰");

@@ -957,7 +957,7 @@ export function buildBotPlanningTurn(room, actor) {
   for (const target of knownAllies(room, actor).filter((player) => !actor.alliances.has(player.id))) if (ready(room, actor, "ally-add")) add({ type: "ally", skillId: "ally-add", targetId: target.id, label: `${target.id}번 검증된 아군과 동맹`, purpose: "build_network" });
   if (actor.alliances.size && Object.values(memory.knowledge).some((known) => known.role || known.faction || known.excluded?.length)) add({ type: "share", label: "아직 공유하지 않은 조사 정보 전달", purpose: "share_intel" });
   if (ready(room, actor, "announce")) {
-    const role = actor.role === "마피아일원" ? desiredAnnouncement(room, actor) : actor.role;
+    const role = ["마피아일원", "순찰경찰"].includes(actor.role) ? desiredAnnouncement(room, actor) : actor.role;
     add({ type: "skill", skillId: "announce", role, label: `${role} 공표`, purpose: "gain_mana" });
   }
 

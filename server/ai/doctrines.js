@@ -78,7 +78,26 @@ export function desiredAnnouncement(room, actor) {
   }
   if (["사립탐정", "자경단원", "공무원"].includes(actor.role)) return doctrine.mode === "public" ? actor.role : roles.find((role) => role !== actor.role && role !== actor.announced) ?? actor.role;
   if (actor.role === "히트맨") return doctrine.mode === "public-bait" ? actor.role : roles.find((role) => factionOf(role) === "citizen" && role !== actor.announced) ?? actor.role;
-  if (actor.role === "순찰경찰") return roles.find((role) => role !== "순찰경찰" && role !== actor.announced) ?? actor.role;
+  if (actor.role === "순찰경찰") {
+    const dead = new Set(room.players.filter(player => !player.alive).map(player => player.role));
+    const captainFound = room.players.some(player => {
+      const known = actor.aiMemory.knowledge?.[player.id];
+      const claim = actor.aiMemory.claims?.[player.id];
+      return player.alive && ((known?.role === "경찰반장" && known.confidence >= .8)
+        || (claim?.role === "경찰반장" && (actor.aiMemory.trust?.[player.id] ?? claim.trust) >= .7));
+    });
+    if (!captainFound && !dead.has("경찰반장") && actor.announced !== actor.role) {
+      const atRisk = roles.some(role => factionOf(role) === "mafia" && !dead.has(role)
+        && roleSkills[role]?.includes("enemy-check"));
+      const isolated = room.now() - room.startedAt >= 90000;
+      const chance = (atRisk ? .10 : .25) + (isolated ? .15 : 0);
+      if (room.random() >= 1 - chance) return actor.role;
+    }
+    const covers = roles.filter(role => role !== actor.role && role !== actor.announced);
+    const living = covers.filter(role => !dead.has(role));
+    const choices = living.length ? living : covers;
+    return choices[Math.floor(room.random() * choices.length)];
+  }
   if (["남자연인", "여자연인"].includes(actor.role)) {
     const partnerRole = actor.role === "남자연인" ? "여자연인" : "남자연인";
     const partnerId = Number(Object.entries(actor.aiMemory?.knowledge ?? {}).find(([, known]) => known.role === partnerRole)?.[0]);
