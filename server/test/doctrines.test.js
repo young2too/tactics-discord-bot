@@ -3,6 +3,20 @@ import test from "node:test";
 import { desiredAnnouncement, ensureDoctrine, scanRolePriorities, shouldPublishInvestigation } from "../ai/doctrines.js";
 import { runInvestigationBot, runStrategicBot } from "../bot-ai.js";
 import { SingleRoom } from "../room.js";
+import { factionOf } from "../game-config.js";
+
+test("mafia member keeps changing citizen covers after enemy checkers die", () => {
+  const { room, actor } = setup();
+  actor.role = "마피아일원";
+  actor.announced = "미공표";
+  for (let turn = 0; turn < 6; turn++) {
+    if (turn === 2) room.players.find(player => player.role === "탐정조수").alive = false;
+    const role = desiredAnnouncement(room, actor);
+    assert.equal(factionOf(role), "citizen");
+    assert.notEqual(role, actor.announced);
+    actor.announced = role;
+  }
+});
 
 function setup() {
   const room = new SingleRoom({ random: () => 0 }); const actor = room.join({ nickname: "actor", socket: {} }); room.start(actor.id);

@@ -45,6 +45,13 @@ export function updateDoctrineMode(room, actor) {
 export function desiredAnnouncement(room, actor) {
   const doctrine = updateDoctrineMode(room, actor);
   const roles = formations[room.totalPlayers];
+  if (actor.role === "마피아일원") {
+    const covers = roles.filter(role => factionOf(role) === "citizen" && role !== actor.announced);
+    const dead = new Set(room.players.filter(player => !player.alive).map(player => player.role));
+    const plausible = covers.filter(role => !dead.has(role));
+    const choices = plausible.length ? plausible : covers;
+    return choices[Math.floor(room.random() * choices.length)];
+  }
   if (actor.role === "마피아대부") {
     const deadRoles = new Set(room.players.filter((player) => !player.alive).map((player) => player.role));
     const enemyCheckAlive = roles.some((role) => !deadRoles.has(role) && (roleSkills[role] ?? []).includes("enemy-check"));
