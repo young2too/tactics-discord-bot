@@ -201,6 +201,15 @@ test("a trusted ally can ask an AI for its known living ally roster", () => {
   room.chat(human.id, { text: `-${bot.id} 아군 누구누구야?` }); runStrategicBot(room, { actor: bot });
   assert.equal(bot.whisper.to, human.id); assert.match(bot.whisper.text, new RegExp(`${detective.id}번 ${detective.nickname}\\(사립탐정\\)`));
   assert.doesNotMatch(bot.whisper.text, new RegExp(`${human.id}번`));
+  const enemy = room.player(4);
+  bot.aiMemory.knowledge[enemy.id] = { role: "히트맨", faction: "mafia", confidence: 1, excluded: [] };
+  room.chat(human.id, { text: `-${bot.id} 아군 누구누구야? 아는 정보 있어?` });
+  runStrategicBot(room, { actor: bot });
+  assert.match(human.whisper.text, /사립탐정.*4번은 히트맨/);
+  assert.equal(room.chats.length, 0);
+  room.chat(human.id, { text: `-${bot.id} 뭐 알아냈어?` });
+  runStrategicBot(room, { actor: bot });
+  assert.match(human.whisper.text, /4번은 히트맨/);
 });
 
 test("AI investigators publish the same living finding only once per room", () => {
