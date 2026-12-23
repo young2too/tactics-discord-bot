@@ -266,6 +266,24 @@ test("AI autonomous turns take six to ten seconds", () => {
   assert.equal(slow.aiActionDelay(), 6000); assert.ok(late.aiActionDelay() >= 9995 && late.aiActionDelay() < 10000);
 });
 
+test("a scan report, follow-up question and hold order never spend allied mana", () => {
+  const room = new SingleRoom();
+  const human = room.join({ nickname: "human", socket: {} });
+  room.setTotal(human.id, 10);
+  room.start(human.id);
+  const bot = room.player(2);
+  bot.role = "사립탐정";
+  bot.mana = 100;
+  bot.aiMemory = { trust: { [human.id]: 1 }, reports: { 10: { role: "히트맨" } } };
+  for (const line of ["스캔해봤는데 10번 힛맨 아님", "10번 누구야?", "10번 맢일 스캔하지 마"]) {
+    room.chat(human.id, { text: "-2 " + line });
+    runStrategicBot(room, { actor: bot });
+    assert.equal(bot.mana, 100);
+    assert.equal(bot.aiMemory.reports[10], undefined);
+    if (line.includes("누구")) assert.match(human.whisper.text, /히트맨 아님/);
+  }
+});
+
 test("an allied checker still spends a ready check instead of waiting for an order", () => {
   const room = new SingleRoom({ random: () => 0 }); const checker = room.join({ nickname: "checker", socket: {} }); const ally = room.join({ nickname: "ally", socket: {} }); room.start(checker.id);
   const enemy = room.players.find((player) => ![checker.id, ally.id].includes(player.id));

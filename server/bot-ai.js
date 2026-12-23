@@ -80,7 +80,7 @@ function reportedPairs(room, text) {
     const segment = text.slice(match.index, matches[index + 1]?.index ?? text.length);
     const roleMention = roleMentions(room, segment)[0]; const role = roleMention?.role ?? null;
     const roleEnd = roleMention ? roleMention.index + roleMention.alias.length : 0;
-    const negated = role ? /(?:아님|아니야|아니다|아니라고|아닐|틀림|가명)/.test(segment.slice(roleEnd)) : false;
+    const negated = /아님|아니|아닌|아닙|틀림|가명|실패|불발|빗나|ㄴㄴ|^[이가은는]?\s*[xX](?:\s|$)/.test(segment.slice(roleEnd).trim());
     return target && role ? { target, role, negated } : null;
   }).filter(Boolean);
 }
@@ -128,7 +128,7 @@ function tryHumanAllianceOrder(room, actor, sender, text, target, role) {
   else if (/아확|아군\s*확인/.test(text) && available.includes("ally-check") && target) skillId = "ally-check";
   else if (/적확|적군\s*확인/.test(text) && available.includes("enemy-check") && target) skillId = "enemy-check";
   else if (/스캔|살펴|확인해/.test(text) && role && target) skillId = available.find((id) => SCANS.has(id)) ?? null;
-  else if (/공격|쳐|때려|잡아/.test(text) && role && target) skillId = available.find((id) => ATTACKS.has(id)) ?? null;
+  else if (/공격|쳐|때려|잡아|긋자|그어|그을래|쓱삭|칠래|쳐줄래/.test(text) && role && target) skillId = available.find((id) => ATTACKS.has(id)) ?? null;
   else if (/동맹.*파기|적대/.test(text) && target) skillId = "ally-remove";
   else if (/동맹.*추가|동맹.*맺/.test(text) && target) skillId = "ally-add";
   if (!skillId) return false;
@@ -164,7 +164,24 @@ function respondToMessage(room, actor) {
     remember(actor, introducedAlly, { faction: factionOf(actor.role), confidence: .7, source: `${sender.nickname}의 동맹 소개` });
     replyPrivately(room, actor, sender, `${introducedAlly.id}번을 아군으로 전달받았어. 서로 연결해서 조사 결과를 공유할게.`); return true;
   }
-  if (tryHumanAllianceOrder(room, actor, sender, incoming.text, reportedTarget, reportedRole ?? roleClaim)) return true;
+  const parsedReports = reportedPairs(room, incoming.text);
+  const negativeReports = parsedReports.filter((report) => report.negated);
+  const compact = incoming.text.replace(/\s+/g, "");
+  const trusted = trustScore(actor, sender) >= .7 || actor.alliances.has(sender.id);
+  if (reportedTarget && /(?:하|치|쏘|때리|건들|긋|잡|해주)지(?:마|말)|보류|잠깐만/.test(compact)) {
+    if (trusted && incoming.respond !== false) replyPrivately(room, actor, sender, "알겠어. 이번 지시는 보류할게.");
+    return true;
+  }
+  if (reportedTarget && /누구|뭐야|뭐임|뭐였|맞아[?？]|아냐[?？]|아니야[?？]|아님[?？]|했어[?？]|결과좀|결과알려|결과어때|결과나왔/.test(compact)) {
+    if (incoming.channel !== "public" && trustScore(actor, sender) >= .7 && incoming.respond !== false) {
+      const known = memory.knowledge[reportedTarget.id];
+      const answer = known?.role ?? (known?.excluded?.length ? known.excluded.join(", ") + " 아님" : "아직 확인 못 했어");
+      replyPrivately(room, actor, sender, reportedTarget.id + "번은 " + answer + ".");
+    }
+    return true;
+  }
+  const pastResult = /(?:스캔|확인|아확|적확|공격)(?:해봤|했|결과|성공|실패|찍었)/.test(compact) && !/쳐줘|그어줘|때려줘|잡아줘|해줘/.test(compact);
+  if (!negativeReports.length && !pastResult && tryHumanAllianceOrder(room, actor, sender, incoming.text, reportedTarget, reportedRole ?? roleClaim)) return true;
   const reportAt = incoming.at ?? room.now();
   const senderIntelTrust = Math.max(memory.trust[sender.id] ?? memory.claims[sender.id]?.trust ?? 0, memory.knowledge[sender.id]?.faction === factionOf(actor.role) ? memory.knowledge[sender.id]?.confidence ?? 0 : 0, actor.alliances.has(sender.id) && !sender.aiControlled ? .7 : 0);
   const observedInspection = Boolean(reportedTarget && room.publicInspections?.some((entry) => entry.targetId === reportedTarget.id && reportAt >= entry.at && reportAt - entry.at <= 8_000));
@@ -175,7 +192,7 @@ function respondToMessage(room, actor) {
   if (selfRoleClaim) memory.claims[sender.id] = { ...(memory.claims[sender.id] ?? {}), role: selfRoleClaim, trust: memory.trust[sender.id] ?? .15 };
   const publicInvestigationOrder = incoming.channel === "public" && observedInspection && selfRoleClaim && (roleSkills[selfRoleClaim] ?? []).some((id) => SCANS.has(id)) && /공격|쳐|때려|잡아/.test(incoming.text);
   const relay = attributedSource(room, incoming.text);
-  const parsedReports = reportedPairs(room, incoming.text);
+  const recorded = [];
   for (const { target, role, negated } of parsedReports) {
     if (target.id === sender.id || target.id === relay?.player.id) continue;
     const pairObserved = Boolean(room.publicInspections?.some((entry) => entry.targetId === target.id && reportAt >= entry.at && reportAt - entry.at <= 8_000));
@@ -186,7 +203,12 @@ function respondToMessage(room, actor) {
     const relayVerified = Boolean(relayCanProve && knownRelayRole && (memory.knowledge[relay.player.id]?.confidence ?? 0) >= .7);
     const evidence = pairObserved ? .55 : roleCanProveReport ? .8 : relayVerified ? .8 : relayCanProve ? .55 : senderIntelTrust >= .7 ? .7 : incoming.channel === "public" ? .45 : .1;
     if (negated) {
-      if (evidence >= .45) remember(actor, target, { confidence: evidence, source: senderIntelTrust >= .7 ? "신뢰 동맹 부정 제보" : "부정 제보", excludedRole: role });
+      const known = memory.knowledge[target.id];
+      if ((senderIntelTrust >= .7 || relayVerified) && !(known?.role === role && known.confidence >= .8)) {
+        remember(actor, target, { confidence: evidence, source: "신뢰 동맹 부정 제보", excludedRole: role });
+        if (memory.reports[target.id]?.role === role) delete memory.reports[target.id];
+        recorded.push(target.id + "번은 " + role + " 아님");
+      }
       continue;
     }
     if (/진명|확인|성공|맞아|맞음|찾았/.test(incoming.text) || incoming.channel === "public" || senderIntelTrust >= .7 || roleCanProveReport || relayCanProve) memory.reports[target.id] = { role, reporterId: sender.id, source: publicInvestigationOrder || pairObserved ? "공개 합동수사" : roleCanProveReport ? `${knownSenderRole}의 조사 가능 정보` : relayCanProve ? `${relay.player.id}번 ${relayRole}에게 전달받은 정보` : senderIntelTrust >= .7 ? "신뢰 동맹 제보" : skillClaim?.label ?? "공개 제보", evidence, sourceId: relay?.player.id };
@@ -206,13 +228,22 @@ function respondToMessage(room, actor) {
     }
   }
   const verified = memory.knowledge[sender.id]; let response;
-  const negativeReports = parsedReports.filter((report) => report.negated);
+  if (negativeReports.length) {
+    if (incoming.respond !== false && incoming.channel !== "public") {
+      replyPrivately(room, actor, sender, recorded.length ? recorded.join(", ") + "으로 기록했어." : "제보는 들었어. 아직 후보에서 빼긴 어려워.");
+    }
+    return true;
+  }
   const knownHitman = verified?.role === "히트맨" && (verified.confidence ?? 0) >= .8;
   const requestsSnipeProof = actor.role === "마피아대부" && (selfRoleClaim === "히트맨" || knownHitman) && requestsSnipeAuthorization(incoming.text);
   if (requestsSnipeProof && ready(room, actor, "snipe-command")) {
     room.act(actor.id, { skillId: "snipe-command", targetId: sender.id });
     if (actor.verdict?.success) { memory.trust[sender.id] = 1; memory.claims[sender.id] = { role: "히트맨", trust: 1, source: "저격명령 검증" }; remember(actor, sender, { role: "히트맨", confidence: 1, source: "저격명령 검증" }); }
     if (!room.result) room.chat(actor.id, { text: `-${sender.id} 저격명령으로 확인했어. 이제 히트맨으로 확정하고 같이 움직일게.` });
+    return true;
+  }
+  if (pastResult && parsedReports.length) {
+    if (incoming.channel !== "public" && incoming.respond !== false) replyPrivately(room, actor, sender, "조사 결과 받았어.");
     return true;
   }
   const trustedBoss = actor.role === "히트맨" && (commanderProof || (verified?.role === "마피아대부" && (verified.confidence ?? 0) >= .8));
@@ -265,9 +296,7 @@ function respondToMessage(room, actor) {
     replyPrivately(room, actor, sender, allies.length ? `내가 확인한 생존 아군은 ${allies.join(", ")}이야.` : "내가 확실히 확인한 다른 생존 아군은 아직 없어.");
     return true;
   }
-  if (negativeReports.length && senderIntelTrust >= .7) {
-    response = `${negativeReports.map(({ target, role }) => `${target.id}번은 ${role} 아님`).join(", ")}으로 기록했어. 다음 조사 후보에서 뺄게.`;
-  } else if (incoming.channel !== "public" && leadershipDiscovery && /리더십|리더쉽/.test(incoming.text) && incoming.text.includes(actor.role)) {
+  if (incoming.channel !== "public" && leadershipDiscovery && /리더십|리더쉽/.test(incoming.text) && incoming.text.includes(actor.role)) {
     memory.trust[sender.id] = 1; memory.claims[sender.id] = { role: leadershipDiscovery.leaderRole, trust: 1, source: "리더십 발견 접촉" }; remember(actor, sender, { role: leadershipDiscovery.leaderRole, confidence: 1, source: "리더십 발견 접촉" });
     response = `실제로 리더십으로 나를 찾은 기록과 일치해. 당신을 ${leadershipDiscovery.leaderRole}(으)로 확정하고 따를게.`;
   } else if (asksIdentity && incoming.channel !== "public" && privateAllyTrust >= .7) {
@@ -586,8 +615,8 @@ function tryScan(room, actor) {
   const candidates = room.players.filter((target) => { const known = memoryOf(actor).knowledge[target.id]; return target.alive && target.id !== actor.id && !known?.role && !isConfirmedAlly(room, actor, target); });
   const target = pick(room, candidates); if (!target) return false;
   const priorities = scanRolePriorities(actor).filter((role) => roles.includes(role));
-  const publicGuess = roles.includes(target.announced) ? target.announced : null;
   const excluded = memoryOf(actor).knowledge[target.id]?.excluded ?? [];
+  const publicGuess = roles.includes(target.announced) && !excluded.includes(target.announced) ? target.announced : null;
   const guessedRole = publicGuess ?? priorities.find((role) => !excluded.includes(role)) ?? pick(room, roles.filter((role) => !excluded.includes(role)));
   if (!guessedRole) return false;
   room.act(actor.id, { skillId, targetId: target.id, role: guessedRole });
