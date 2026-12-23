@@ -192,6 +192,32 @@ test("citizen ally-check keeps duplicate citizen claims investigable while a spy
   assert.equal(turn.actions.some((action) => action.skillId === "ally-check" && action.targetId === duplicate.id), true);
 });
 
+test("roster replies introduce the requester before any self introduction", () => {
+  const room = new SingleRoom({ random: () => 0 });
+  const human = room.join({ nickname: "human", socket: {} });
+  room.start(human.id);
+  const bridge = room.player(8), ally = room.player(4);
+  human.role = "순찰경찰"; bridge.role = "경찰반장"; ally.role = "사립탐정";
+  bridge.aiMemory = { knowledge: {
+    [human.id]: { role: human.role, faction: "citizen", confidence: 1 },
+    [ally.id]: { role: ally.role, faction: "citizen", confidence: 1 },
+  } };
+  ally.aiMemory = {};
+  human.alliances.add(ally.id);
+  const ask = () => {
+    room.chat(human.id, { text: "-8 아군 누구야?" });
+    runStrategicBot(room, { actor: bridge });
+  };
+  ask();
+  assert.equal(ally.aiMemory.trust?.[human.id], undefined);
+  ally.alliances.add(bridge.id);
+  ask();
+  assert.equal(ally.aiMemory.knowledge[human.id].source, "8번의 동맹 보증");
+  room.chat(human.id, { text: "-4 너 누구야?" });
+  runStrategicBot(room, { actor: ally });
+  assert.match(human.whisper.text, /사립탐정.*8번의 동맹 보증/);
+});
+
 test("a trusted ally can ask an AI for its known living ally roster", () => {
   const room = new SingleRoom({ random: () => 0 }); const human = room.join({ nickname: "human", socket: {} }); const bot = room.join({ nickname: "bot", socket: {} }); room.start(human.id);
   const detective = room.players.find((player) => ![human.id, bot.id].includes(player.id));

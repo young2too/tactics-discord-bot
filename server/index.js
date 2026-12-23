@@ -5,13 +5,15 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { SingleRoom } from "./room.js";
 import { LlmDirector } from "./llm-director.js";
+import { GeminiDialogue } from "./gemini-dialogue.js";
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const repoDir = path.resolve(serverDir, "..");
 const port = Number(process.env.PORT ?? 10000);
 const serveWeb = process.env.SERVE_WEB === "true";
 const webPort = Number(process.env.WEB_INTERNAL_PORT ?? 10001);
-const llmDirector = new LlmDirector();
+const llmDirector = process.env.GEMINI_API_KEY || process.env.OPENAI_AI_ENABLED !== "true"
+  ? new GeminiDialogue() : new LlmDirector();
 const room = new SingleRoom({ llmDirector });
 let webProcess = null;
 

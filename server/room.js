@@ -202,9 +202,21 @@ export class SingleRoom {
   enrichAiMessage(sender, listeners, incomingOrMessages) {
     if (!this.llmDirector?.enabled) return;
     const messages = Array.isArray(incomingOrMessages) ? incomingOrMessages : [incomingOrMessages]; const originalText = messages[0]?.text; if (!originalText) return;
+    const dialogue = this.llmDirector.dialogueOnly;
+    if (dialogue && (sender.aiControlled || messages[0].channel !== "whisper")) return;
+    const context = dialogue ? { history: (listeners[0].aiMemory.conversation ?? [])
+      .filter(m => m.from === sender.id && m.channel === "whisper").slice(-4).map(m => m.text) }
+      : { visiblePlayers: this.players.map(({ id, nickname, alive, announced }) => ({ id, nickname, alive, announced })) };
     for (const message of messages) message.llmPending = true;
-    this.llmDirector.interpret({ text: originalText, channel: messages[0].channel, senderId: sender.id, recipientIds: listeners.map((listener) => listener.id), visiblePlayers: this.players.map((player) => ({ id: player.id, nickname: player.nickname, alive: player.alive, announced: player.announced })) }).then((interpretation) => {
+    this.llmDirector.interpret({ text: originalText, channel: messages[0].channel, senderId: sender.id, recipientIds: listeners.map(listener => listener.id), ...context }).then((interpretation) => {
       for (const message of messages) message.llmPending = false;
+      if (dialogue) {
+        const listener = listeners[0];
+        if (!listener.aiMemory?.inbox?.includes(messages[0]) || !this.players.includes(listener) || this.result) return;
+        messages[0].llm = interpretation;
+        this.wakeAi(listener, this.now(), 100);
+        return;
+      }
       if (interpretation && interpretation.confidence >= .55) {
         for (const message of messages) { message.originalText = message.text; message.text = interpretation.canonicalText ? `${message.text}\n${interpretation.canonicalText}` : message.text; message.llm = interpretation; }
         for (const listener of listeners) { listener.aiMemory ??= {}; listener.aiMemory.llmPlan = { goal: interpretation.strategicIntent, confidence: interpretation.confidence, at: this.now(), sourceMessageId: messages[0].id }; }
@@ -238,12 +250,12 @@ export class SingleRoom {
   aiReactionDelay() { return 1800 + Math.floor(this.random() * 1800); }
   wakeAi(actor, sentAt = this.now(), minimumDelay = null) {
     if (!actor?.alive || !actor.aiControlled) return;
-    const delay = minimumDelay ?? (this.llmDirector?.enabled ? 3200 : this.aiReactionDelay());
+    const delay = minimumDelay ?? (this.llmDirector?.enabled && !this.llmDirector.dialogueOnly ? 3200 : this.aiReactionDelay());
     actor.nextAiActionAt = Math.min(actor.nextAiActionAt ?? Infinity, sentAt + delay);
   }
   runBot(actor = null) {
     if (!actor) {
-      if (this.llmDirector?.enabled) {
+      if (this.llmDirector?.enabled && !this.llmDirector.dialogueOnly) {
         if (runUrgentAttackBot(this)) return true;
         const candidates = this.players
           .filter((player) => player.alive && player.aiControlled)
@@ -259,7 +271,7 @@ export class SingleRoom {
     const waiting = Boolean(actor.aiMemory?.inbox?.length);
     if (waiting && runStrategicBot(this, { actor })) return true;
     if (runUrgentAttackBot(this, { actor })) return true;
-    if (!this.llmDirector?.enabled) { if (runInvestigationBot(this, { actor })) return true; return runStrategicBot(this, { actor }); }
+    if (!this.llmDirector?.enabled || this.llmDirector.dialogueOnly) { if (runInvestigationBot(this, { actor })) return true; return runStrategicBot(this, { actor }); }
     this.botTurnsSinceInvestigation += 1;
     if (this.botTurnsSinceInvestigation >= 3 && runInvestigationBot(this, { actor })) { this.botTurnsSinceInvestigation = 0; return true; }
     if (this.strategyCallsThisGame >= this.strategyMaxCallsPerGame || this.now() - this.lastStrategyAt < this.strategyMinIntervalMs) return runStrategicBot(this, { actor });

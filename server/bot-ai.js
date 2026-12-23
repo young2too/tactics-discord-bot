@@ -78,6 +78,7 @@ function investigationReply(room, actor, sender, roster, intel) {
   const allies = knownAllies(room, actor).filter(player => player.id !== sender.id);
   const lines = [];
   if (roster) {
+    for (const ally of allies) introduceAlly(room, actor, ally, sender);
     const names = allies.map(player => {
       const known = memory.knowledge[player.id];
       const role = known?.confidence >= .7 ? known.role : memory.claims[player.id]?.role;
@@ -196,6 +197,14 @@ function respondToMessage(room, actor) {
   const memory = memoryOf(actor); const llmWait = (room.llmDirector?.timeoutMs ?? 0) + 250; const eligible = (message) => !message.llmPending || room.now() - message.at > llmWait; const commandIndex = memory.inbox.findIndex((message) => eligible(message) && playerMentions(room, message.text).length && /저격|쏴|사살|스캔|살펴|확인해|공격|쳐|때려|잡아|검거|지원|아확|적확|확인|동맹/.test(message.text)); const fallbackIndex = memory.inbox.findIndex(eligible); const selectedIndex = commandIndex >= 0 ? commandIndex : fallbackIndex; const incoming = selectedIndex >= 0 ? memory.inbox.splice(selectedIndex, 1)[0] : null; if (!incoming) return false;
   const sender = room.player(incoming.from); if (!sender.alive) return true;
   memory.conversation = [...memory.conversation.slice(-11), { from: sender.id, channel: incoming.channel, text: incoming.originalText ?? incoming.text, interpretedAs: incoming.llm?.canonicalText ?? null, speechActs: incoming.llm?.speechActs ?? [], at: incoming.at }];
+  if (incoming.channel === "whisper" && !playerMentions(room, incoming.text).length &&
+      !claimedRole(room, incoming.text) && !claimedSkill(incoming.text) && !requestsSnipeAuthorization(incoming.text)) {
+    if (incoming.llm?.question) incoming.text = incoming.llm.question;
+    else if (incoming.llm?.social) {
+      replyPrivately(room, actor, sender, incoming.llm.social);
+      return true;
+    }
+  }
   const selfRoleClaim = selfClaimedRole(room, incoming.text); const roleClaim = selfRoleClaim ?? claimedRole(room, incoming.text); const skillClaim = claimedSkill(incoming.text);
   const reportMention = playerMentions(room, incoming.text)[0]; const reportedTarget = room.players.find((player) => player.id === reportMention?.id); const reportedRole = reportMention ? claimedRole(room, incoming.text.slice(reportMention.index)) : null;
   const introducedAlly = introducedAllies(room, actor, sender, incoming);
@@ -340,7 +349,7 @@ function respondToMessage(room, actor) {
     memory.trust[sender.id] = 1; memory.claims[sender.id] = { role: leadershipDiscovery.leaderRole, trust: 1, source: "리더십 발견 접촉" }; remember(actor, sender, { role: leadershipDiscovery.leaderRole, confidence: 1, source: "리더십 발견 접촉" });
     response = `실제로 리더십으로 나를 찾은 기록과 일치해. 당신을 ${leadershipDiscovery.leaderRole}(으)로 확정하고 따를게.`;
   } else if (asksIdentity && incoming.channel !== "public" && privateAllyTrust >= .7) {
-    response = `나는 ${actor.role}이야. 내가 직접 확인한 아군이니까 정체를 공유할게.`;
+    response = `나는 ${actor.role}이야. ${verified?.source?.endsWith("동맹 보증") ? verified.source + "으로 이미 아군인 거 알고 있어." : "내가 직접 확인한 아군이니까 정체를 공유할게."}`;
   } else if (selfRoleClaim && skillClaim && !(roleSkills[selfRoleClaim] ?? []).includes(skillClaim.id)) {
     response = `${selfRoleClaim}(은)는 ${skillClaim.label}을 쓸 수 없는데? 그 말은 못 믿겠어.`;
     memory.trust[sender.id] = -.5; memory.claims[sender.id] = { role: selfRoleClaim, trust: -.5, contradiction: `${skillClaim.label} 사용 불가` };
@@ -352,6 +361,10 @@ function respondToMessage(room, actor) {
     response = recipientTrueRoleClaim
       ? `응, 내 공표가 진명이라는 말과 방금 들어온 확인 이펙트가 일치해. ${selfRoleClaim ? `${selfRoleClaim}(으)로 주장한 것도 기록했고 ` : ""}아군 후보로 믿을게.`
       : `조금 전 나에게 확인 이펙트가 들어온 직후 찾아온 정황은 믿을게. 공표와 별개로 아군 후보로 판단했어.`;
+  } else if (incoming.channel !== "public" && verified?.source?.endsWith("동맹 보증") && privateAllyTrust >= .7 && !reportedTarget) {
+    response = selfRoleClaim && verified.role && selfRoleClaim !== verified.role
+      ? `${verified.source}으로 아군인 건 알고 있어. 그런데 전달받은 직업은 ${verified.role}인데, 다시 확인해 줄래?`
+      : `${verified.source}으로 이미 아군인 거 알고 있어. 같이 움직이자.`;
   } else if (privateMafiaApproach) {
     memory.trust[sender.id] = Math.max(memory.trust[sender.id] ?? 0, .7); memory.claims[sender.id] = { role: selfRoleClaim, trust: .7, source: "마피아 비공개 접촉" }; remember(actor, sender, { role: selfRoleClaim, confidence: .7, source: "마피아 비공개 접촉" });
     response = `${selfRoleClaim} 공표 상태로 비공개 접촉한 건 확인했어. 우선 같은 진영 후보로 연대할게.`;
@@ -433,19 +446,32 @@ function trustScore(actor, target) {
   return Math.max(memory.trust[target.id] ?? 0, memory.claims[target.id]?.trust ?? 0, known?.faction === factionOf(actor.role) ? known.confidence ?? 0 : 0);
 }
 
+function introduceAlly(room, actor, recipient, subject) {
+  const memory = memoryOf(actor);
+  const key = recipient.id + ":" + subject.id;
+  if (memory.bridged[key] || trustScore(actor, subject) < .7 || trustScore(actor, recipient) < .7) return false;
+  if (recipient.aiControlled && trustScore(recipient, actor) < .7 && !recipient.alliances.has(actor.id)) return false;
+  const target = memoryOf(recipient);
+  const prior = target.knowledge[subject.id];
+  if (trustScore(recipient, subject) >= .7 || prior?.confidence >= .7 || target.trust[subject.id] < 0) return false;
+  const known = memory.knowledge[subject.id];
+  const role = known?.confidence >= .7 ? known.role : null;
+  const source = actor.id + "번의 동맹 보증";
+  target.trust[subject.id] = .7;
+  if (role) target.claims[subject.id] = { role, trust: .7, source };
+  remember(recipient, subject, { role, faction: factionOf(recipient.role), confidence: .7, source });
+  memory.bridged[key] = true;
+  room.notify(recipient, "동맹 소개", `${actor.id}번 ${actor.nickname}이(가) ${subject.id}번 ${subject.nickname}을(를) 신뢰 가능한 동맹으로 소개했습니다.`, "alliance");
+  return true;
+}
+
 function tryBridgeAllies(room, actor) {
-  const memory = memoryOf(actor); const allies = knownAllies(room, actor).filter((player) => actor.alliances.has(player.id));
-  for (let leftIndex = 0; leftIndex < allies.length; leftIndex += 1) for (let rightIndex = leftIndex + 1; rightIndex < allies.length; rightIndex += 1) {
-    const left = allies[leftIndex]; const right = allies[rightIndex]; const key = [left.id, right.id].sort((a, b) => a - b).join(":");
-    if (memory.bridged[key] || left.alliances.has(right.id) || trustScore(actor, left) < .7 || trustScore(actor, right) < .7) continue;
-    const introductions = [[left, right], [right, left]];
-    for (const [recipient, subject] of introductions) {
-      if (trustScore(recipient, actor) < .7) continue;
-      const actorMemory = memoryOf(actor); const role = actorMemory.knowledge[subject.id]?.role ?? actorMemory.claims[subject.id]?.role ?? subject.announced;
-      const recipientMemory = memoryOf(recipient); recipientMemory.trust[subject.id] = Math.max(recipientMemory.trust[subject.id] ?? 0, .7); recipientMemory.claims[subject.id] = { role, trust: .7, source: `${actor.nickname}의 동맹 보증` }; remember(recipient, subject, { role, confidence: .7, source: `${actor.nickname}의 동맹 보증` });
-      room.notify(recipient, "동맹 소개", `${actor.id}번 ${actor.nickname}이(가) ${subject.id}번 ${subject.nickname}을(를) 신뢰 가능한 동맹으로 소개했습니다.`, "alliance");
+  const allies = knownAllies(room, actor).filter(player => actor.alliances.has(player.id));
+  for (const [index, left] of allies.entries()) {
+    for (const right of allies.slice(index + 1)) {
+      const sent = introduceAlly(room, actor, left, right);
+      if (introduceAlly(room, actor, right, left) || sent) return true;
     }
-    memory.bridged[key] = true; return true;
   }
   return false;
 }
