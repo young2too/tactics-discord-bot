@@ -539,10 +539,40 @@ function tryShareFinding(room, actor) {
   return true;
 }
 
+function canAttackAs(room, actor, target, role) {
+  if (!target?.alive || target.id === actor.id || !role || factionOf(role) === factionOf(actor.role)) return false;
+  if (role === "경찰반장" && !room.players.some(p => !p.alive && p.role === "순찰경찰")) return false;
+  return !memoryOf(actor).knowledge[target.id]?.excluded?.includes(role);
+}
+
+function trySpeculativeAttack(room, actor) {
+  const upper = roleSkills[actor.role]?.includes("upper-attack");
+  const skillId = upper ? "upper-attack" : "lower-attack";
+  if (!ready(room, actor, skillId)) return false;
+  if (!upper && (actor.lowAttackFails || room.now() - room.startedAt < 90000)) return false;
+  const memory = memoryOf(actor);
+  const choices = [];
+  for (const target of room.players) {
+    if (!target.alive || target === actor || isConfirmedAlly(room, actor, target)) continue;
+    if (shouldDelegatePublicTarget(room, actor, target)) continue;
+    const roles = memory.candidateRoles?.[target.id] ?? [];
+    for (const role of roles) {
+      if (!canAttackAs(room, actor, target, role)) continue;
+      const score = 100 / roles.length + (target.announced === role ? 15 : 0) + threatPriority(actor, role) / 10;
+      choices.push({ target, role, score });
+    }
+  }
+  const best = Math.max(...choices.map(choice => choice.score));
+  const choice = pick(room, choices.filter(item => item.score === best));
+  if (!choice) return false;
+  room.act(actor.id, { skillId, targetId: choice.target.id, role: choice.role });
+  return true;
+}
+
 function tryKnownAttack(room, actor) {
   const skillId = (roleSkills[actor.role] ?? []).find((id) => ATTACKS.has(id) && ready(room, actor, id));
   if (!skillId) return false;
-  const target = knownEnemies(room, actor).filter((candidate) => memoryOf(actor).knowledge[candidate.id]?.role && !shouldDelegatePublicTarget(room, actor, candidate)).sort((left, right) => enemyThreatScore(actor, right) - enemyThreatScore(actor, left))[0];
+  const target = knownEnemies(room, actor).filter((candidate) => canAttackAs(room, actor, candidate, memoryOf(actor).knowledge[candidate.id]?.role) && !shouldDelegatePublicTarget(room, actor, candidate)).sort((left, right) => enemyThreatScore(actor, right) - enemyThreatScore(actor, left))[0];
   if (!target) return false;
   room.act(actor.id, { skillId, targetId: target.id, role: memoryOf(actor).knowledge[target.id].role }); return true;
 }
@@ -550,7 +580,13 @@ function tryKnownAttack(room, actor) {
 function tryReportedAttack(room, actor) {
   const skillId = (roleSkills[actor.role] ?? []).find((id) => ATTACKS.has(id) && ready(room, actor, id)); if (!skillId) return false;
   const threshold = skillId === "upper-attack" ? .3 : actor.lowAttackFails === 0 ? .45 : .7; const memory = memoryOf(actor);
-  const entry = Object.entries(memory.reports).find(([targetId, report]) => { const target = room.players.find((player) => player.id === Number(targetId)); const verifiedReporter = memory.knowledge[report.reporterId]; const directTrust = verifiedReporter?.faction === factionOf(actor.role) ? verifiedReporter.confidence ?? 0 : 0; const trust = Math.max(memory.trust[report.reporterId] ?? memory.claims[report.reporterId]?.trust ?? .15, directTrust); return target?.alive && !shouldDelegatePublicTarget(room, actor, target) && factionOf(report.role) !== factionOf(actor.role) && Math.max(trust, report.evidence ?? .1) >= threshold; });
+  const entry = Object.entries(memory.reports).find(([targetId, report]) => {
+    const target = room.players.find(player => player.id === Number(targetId));
+    if (report.discredited || !canAttackAs(room, actor, target, report.role)) return false;
+    const reporter = room.players.find(player => player.id === report.reporterId);
+    const trust = reporter ? trustScore(actor, reporter) : 0;
+    return Math.max(trust, report.evidence ?? 0) >= threshold && !shouldDelegatePublicTarget(room, actor, target);
+  });
   if (!entry) return false; const [targetId, report] = entry; const target = room.player(Number(targetId));
   room.act(actor.id, { skillId, targetId: target.id, role: report.role }); gradeAttackReport(room, actor, target, report); return true;
 }
@@ -872,6 +908,9 @@ export function runUrgentAttackBot(room, { actor: scheduledActor = null } = {}) 
   for (const actor of attackers) {
     const memory = memoryOf(actor); const trustedReport = Object.entries(memory.reports).some(([targetId, report]) => { const target = room.players.find((player) => player.id === Number(targetId)); const reporter = room.players.find((player) => player.id === report.reporterId); return target?.alive && reporter && factionOf(report.role) !== factionOf(actor.role) && Math.max(report.evidence ?? 0, trustScore(actor, reporter)) >= .7; });
     if (trustedReport) { try { if (tryReportedAttack(room, actor)) return true; } catch { /* stale target */ } }
+  }
+  if (scheduledActor && attackers.length) {
+    return tryReportedAttack(room, scheduledActor) || trySpeculativeAttack(room, scheduledActor);
   }
   return false;
 }

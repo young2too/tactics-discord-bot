@@ -151,6 +151,24 @@ export class SingleRoom {
       if (guessedRole === target.role) { this.kill(target, "공격"); const message = `${target.nickname} 공격 명중 · 실제 직업은 ${target.role}입니다.`; this.private(actor, message); this.verdict(actor, "공격 판정", true, message); }
       else {
         this.addLog("⚔", `누군가가 ${target.nickname}을(를) 공격했지만 실패했습니다.`, "danger");
+        if (actor.aiControlled) {
+          actor.aiMemory ??= {};
+          const memory = actor.aiMemory;
+          memory.knowledge ??= {};
+          const known = memory.knowledge[target.id] ??= {};
+          known.excluded ??= [];
+          if (!known.excluded.includes(guessedRole)) known.excluded.push(guessedRole);
+          if (known.role === guessedRole) {
+            delete known.role;
+            delete known.faction;
+            delete known.confidence;
+          }
+          if (memory.claims?.[target.id]?.role === guessedRole) delete memory.claims[target.id];
+          if (memory.reports?.[target.id]?.role === guessedRole) memory.reports[target.id].discredited = true;
+          delete known.intelId;
+          delete known.intelSource;
+          known.source = "공격 실패";
+        }
         const reason = `${target.nickname}은(는) ${guessedRole}이(가) 아님`;
         if (skillId === "lower-attack") {
           actor.lowAttackFails += 1;

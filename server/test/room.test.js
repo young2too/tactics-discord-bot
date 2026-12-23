@@ -270,6 +270,28 @@ test("AI understands terse negative role intel from a trusted human ally", () =>
   assert.match(bot.whisper.text, new RegExp(`${target.id}번은 히트맨 아님.*기록`));
 });
 
+for (const role of ["자경단원", "마피아일원"]) {
+  test(role + " guesses without reports and eliminates missed guesses", () => {
+    const room = new SingleRoom({ random: () => 0 });
+    const host = room.join({ nickname: "host", socket: {} });
+    room.start(host.id);
+    const actor = room.players.find(player => player.role === role);
+    actor.aiControlled = true;
+    actor.mana = 40;
+    const guessed = role === "자경단원" ? "히트맨" : "순찰경찰";
+    const target = room.players.find(player => player !== actor && player.role !== guessed);
+    target.announced = guessed;
+    room.runBot(actor);
+    assert.equal(actor.mana, 0);
+    assert.ok(actor.aiMemory.knowledge[target.id].excluded.includes(guessed));
+    actor.mana = 40;
+    actor.cooldowns["upper-attack"] = 0;
+    room.runBot(actor);
+    assert.equal(actor.mana, 0);
+    assert.ok(!actor.aiMemory.candidateRoles[target.id].includes(guessed));
+  });
+}
+
 test("AI autonomous turns take six to ten seconds", () => {
   const slow = new SingleRoom({ random: () => 0 }); const late = new SingleRoom({ random: () => .999 });
   assert.equal(slow.aiActionDelay(), 6000); assert.ok(late.aiActionDelay() >= 9995 && late.aiActionDelay() < 10000);
