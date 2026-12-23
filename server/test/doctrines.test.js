@@ -138,7 +138,7 @@ test("patrol can signal to the captain until contact and takes more risks after 
   actor.role = "순찰경찰";
   actor.announced = "미공표";
   actor.aiMemory = {};
-  room.random = () => .7;
+  room.random = () => .8;
   room.now = () => room.startedAt;
   assert.notEqual(desiredAnnouncement(room, actor), actor.role);
   room.now = () => room.startedAt + 90000;

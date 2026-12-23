@@ -292,6 +292,23 @@ for (const role of ["자경단원", "마피아일원"]) {
   });
 }
 
+test("hitman checks a captain claim for ten mana with a ten second cooldown", () => {
+  const room = new SingleRoom({ now: () => 1000 });
+  const host = room.join({ nickname: "host", socket: {} });
+  room.start(host.id);
+  const hitman = room.players.find(player => player.role === "히트맨");
+  const captain = room.players.find(player => player.role === "경찰반장");
+  const check = () => room.act(hitman.id, { skillId: "enemy-check", targetId: captain.id });
+  captain.announced = "히트맨";
+  assert.throws(check, /공표 진영/);
+  captain.announced = captain.role;
+  check();
+  assert.equal(hitman.verdict.success, true);
+  assert.equal(hitman.mana, 10);
+  assert.equal(hitman.cooldowns["enemy-check"], 11000);
+  assert.throws(check, /쿨타임/);
+});
+
 test("AI autonomous turns take six to ten seconds", () => {
   const slow = new SingleRoom({ random: () => 0 }); const late = new SingleRoom({ random: () => .999 });
   assert.equal(slow.aiActionDelay(), 6000); assert.ok(late.aiActionDelay() >= 9995 && late.aiActionDelay() < 10000);

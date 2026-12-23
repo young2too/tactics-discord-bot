@@ -28,7 +28,7 @@ export const guideSections = [
 
 export const roleGuide: { name: string; faction: Faction; summary: string; skills: string[] }[] = [
   { name: "마피아대부", faction: "mafia", summary: "마피아의 리더. 지휘와 공격, 승계를 관리합니다.", skills: ["leadership", "lower-attack", "successor", "snipe-command"] },
-  { name: "히트맨", faction: "mafia", summary: "적을 스캔하고 대부의 명령으로 결정적인 저격을 합니다.", skills: ["enemy-scan", "snipe"] },
+  { name: "히트맨", faction: "mafia", summary: "적군 확인으로 시민 공표를 검증하고, 적군 스캔으로 가명을 쓴 적을 찾아 대부의 명령으로 저격합니다.", skills: ["enemy-check", "enemy-scan", "snipe"] },
   { name: "마피아일원", faction: "mafia", summary: "패널티 없는 상급공격을 사용하는 공격수입니다.", skills: ["upper-attack"] },
   { name: "마피아후계자", faction: "mafia", summary: "대부의 뒤를 잇고 양 진영의 정체를 폭넓게 추적합니다.", skills: ["advanced-scan", "boss-check"] },
   { name: "스파이", faction: "mafia", summary: "시민 공표로 잠입하고 미행으로 행동을 포착한 뒤 맞동맹을 배신합니다.", skills: ["deception", "tail", "betrayal"] },
@@ -54,7 +54,8 @@ export const trainingTracks = [
     step("확정 정보는 하급공격으로", "히트맨이 정확히 스캔한 시민과 공개수사자는 마나가 저렴한 하급공격으로 처리하세요. 첫 실패 뒤에는 확정 정보만 사용합니다.", "intel"),
     step("경찰반장 후보에는 저격", "경찰반장은 스캔할 수 없습니다. 다른 시민을 소거해 경찰반장 후보를 만들고 히트맨에게 저격을 지시하세요.", "chat"),
   ]},
-  { id: "hitman", role: "히트맨", faction: "mafia", summary: "순찰경찰과 탐정조수를 스캔하고 결정적인 저격을 준비합니다.", skillIds: ["enemy-scan", "snipe"], steps: [
+  { id: "hitman", role: "히트맨", faction: "mafia", summary: "시민 공표를 검증하고 순찰경찰과 탐정조수를 스캔해 저격을 준비합니다.", skillIds: ["enemy-check", "enemy-scan", "snipe"], steps: [
+    step("경찰반장 공표를 확인하세요", "경찰반장을 공표한 대상에게 적군 확인을 쓰면 진명 여부를 알 수 있습니다. 적군 스캔에서는 경찰반장을 지목할 수 없습니다.", "skills"),
     step("순찰경찰·탐정조수를 먼저 찾으세요", "순찰경찰을 제거하면 경찰반장 공격로가 열리고, 탐정조수를 제거하면 대부 진명 노출 위험이 줄어듭니다.", "board"),
     step("잠복과 진명 미끼", "가명으로 오래 스캔해도 되고, 진명을 던져 대부의 저격명령과 시민 적군 확인을 동시에 끌어내도 됩니다. 매 게임 같은 선택을 하지 마세요.", "skills"),
     step("저격명령이 신분증입니다", "대부가 올바르게 저격명령을 내리면 대부와 히트맨이 서로 확정됩니다. 즉시 동맹을 맺고 스캔 결과를 공유하세요.", "chat"),

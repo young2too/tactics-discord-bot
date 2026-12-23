@@ -54,7 +54,8 @@ export function desiredAnnouncement(room, actor) {
   }
   if (actor.role === "마피아대부") {
     const deadRoles = new Set(room.players.filter((player) => !player.alive).map((player) => player.role));
-    const enemyCheckAlive = roles.some((role) => !deadRoles.has(role) && (roleSkills[role] ?? []).includes("enemy-check"));
+    const enemyCheckAlive = roles.some(role => factionOf(role) === "citizen" && !deadRoles.has(role)
+      && roleSkills[role]?.includes("enemy-check"));
     const knownMafia = room.players.some((player) => player.alive && player.id !== actor.id && actor.alliances.has(player.id) && actor.aiMemory?.knowledge?.[player.id]?.faction === "mafia" && (actor.aiMemory.knowledge[player.id].confidence ?? 0) >= .7);
     const elapsed = room.now() - (room.startedAt ?? room.now());
     const disconnectedDesperation = !knownMafia && elapsed >= 90_000 && (actor.aiMemory?.announcementCount ?? 0) >= 2;
